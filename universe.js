@@ -1010,7 +1010,7 @@ class Universe
 						cTraceAll.userData.display = none;
 						guiPoints.pointsStyleDisplay = cPointsStyle.display;
 
-						this.hyperSphere.updateCRadius(classSettings.settings.options.player.getTime(timeId));
+						this.hyperSphere.updateCRadius();//classSettings.settings.options.player.getTime(timeId));
 					});
 					guiPoints.appendTimesChild = (time, timeId) => {
 
