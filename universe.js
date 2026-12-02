@@ -106,13 +106,6 @@ class Universe
 			const settings = classSettings.settings;
 			settings.bufferGeometry.userData.timeId = 0;
 			const anglesLength = settings.object.geometry.angles.length;
-/*			
-			while ((verticeId - settings.object.geometry.angles.length) >= 0) {
-				settings.bufferGeometry.userData.timeId++;
-				verticeId -= anglesLength;
-			}
-			return verticeId;
-*/
 			settings.bufferGeometry.userData.timeId = parseInt(verticeId/anglesLength);
 			return verticeId - settings.bufferGeometry.userData.timeId * anglesLength;
 		}
@@ -168,8 +161,11 @@ class Universe
 								if (times.length != timeId) console.error(sUniverse + ': get times[' + timeId + '] failed. Invalid timeId = ' + timeId);
 								
 								const webGPU = classSettings.distanceOfVertices.webGPU;
+/*								
 								let verticesCount = webGPU && webGPU.isDataReady ? classSettings.settings.object.geometry.angles.length://положение вершин успешно вычислено на GPU
 													0;
+*/													
+								const verticesCount = classSettings.settings.object.geometry.angles.length;
 								times[timeId] = new Proxy([], {
 
 									get: (timeAngles, name) => {
@@ -225,9 +221,10 @@ class Universe
 									},
 									set: (timeAngles, name, value) => {
 
+										console.warn('не знаю как сюда попасть. Поэтому verticesCount задаю перед сохданием этого прокси')
 										const timeAnglesId = parseInt(name);
 										if (!isNaN(timeAnglesId)) {
-											verticesCount++;
+//											verticesCount++;
 											this.hyperSphere.setPositionAttributeFromPoint(timeAnglesId, utils.polarToCartesian(value, this.hyperSphere.r), timeId);
 										} else switch(name) {
 											case 'color':
@@ -837,11 +834,13 @@ class Universe
 
 					let anglesCount = 0;//, timeIdSelected;
 					const guiPoints = classSettings.settings.guiPoints;
+					const pointsCount = classSettings.settings.object.geometry.angles.length;
 					classSettings.settings.object.geometry.times.forEach((timeAngles, timeId) => {
 
 						if (timesItemCallBack) timesItemCallBack(timeAngles, timeId);
 						const anglesCountOld = anglesCount;
-						anglesCount += timeAngles.length;
+//						anglesCount += timeAngles.length;
+						anglesCount += pointsCount;
 						if ((index >= anglesCountOld) && (index < anglesCount)) {
 
 							const verticeId = index - anglesCountOld;
