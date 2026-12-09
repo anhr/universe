@@ -392,7 +392,7 @@ class WebGPUClient {
 					break;//Выполняется следующий шаг проигрывателя
 				case WebSocket.CONNECTING://0 —  (Подключение)
 				case WebSocket.CLOSING://2 —  (Закрывается)
-				default: console.error(sWebGPU + '.compute: Invalid socket.readyState = ' + socket.readyState);
+				default: console.error(sWebGPUClient + '.compute: Invalid socket.readyState = ' + this.socket.readyState);
 			}
 		}
 	}
