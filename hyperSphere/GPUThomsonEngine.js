@@ -15,12 +15,17 @@
 
 import GPUEngine from './GPUEngine.js'
 
+// Контракт структуры Message для задачи Томсона.
+// 4*u32 (errorFlag, errorCode, timeId, i)
+// + 4*u32 (j, _pad0, _pad1, _pad2)
+// + 2*vec4<f32> (pi, pj) = 16 + 16 + 32 = 64 байта, кратно 16.
+const MESSAGE_BUFFER_SIZE = 64;
+
 class GPUThomsonEngine extends GPUEngine {
-	constructor (){
+	constructor() {
 		super();
-		let count, currentStep, radiusPrev, radiusStep;
+		let currentStep, radiusPrev, radiusStep;
 		this.onmessageStartCompute = () => {
-			count = this.config.totalSteps * this.config.pointsPerStep;
 			document.getElementById('pointsPerStep').innerText = this.config.pointsPerStep;
 			document.getElementById('totalStepsDisplay').innerText = this.config.totalSteps;
 			currentStep = 1;
@@ -34,18 +39,55 @@ class GPUThomsonEngine extends GPUEngine {
 					progressStep(data.currentStep);
 					break;
 				default:
-					const error = 'socket message: Invalid data.type: ' + type;
-					this.setState(error, true);
+					this.setState('socket message: Invalid data.type: ' + data.type, true);
 			}
 		}
 		this.engineName = () => { return 'Thomson problen for hypersphere'; }
 		this.type = () => { return 'gpu'; }
-		this.addElements = () => { return `
+		this.addElements = () => {
+			return `
 			<div>PROGRESS: <span id="stepCounter">0</span> / <span id="totalStepsDisplay">0</span> | R: <span id="radVal">0.00</span> </div>
 			<div>Points Per Step: <span id="pointsPerStep">---</span></div>
 		`;
 		}
-		this.deviceError = () => { currentStep = this.config.totalSteps; }
+		this.deviceError = () => { if (this.config) currentStep = this.config.totalSteps; }
+
+		this.paramsBufferSize = 32; // 8 x 4 bytes (aligned)
+
+		// Создание буфера сообщений об ошибке — обязанность конкретной задачи
+		this.createMessageBuffer = () => {
+			this.gpuBuffers.gpuMessageBuffer = this.device.createBuffer({
+				size: MESSAGE_BUFFER_SIZE,
+				usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+			});
+			// Обнуляем: errorFlag = 0, errorCode = 0, timeId = 0, i = 0, j = 0, pi = 0, pj = 0
+			this.device.queue.writeBuffer(this.gpuBuffers.gpuMessageBuffer, 0, new Uint8Array(MESSAGE_BUFFER_SIZE));
+		}
+
+		// Разбор сырых байтов в объект Message.
+		// Возвращает null, если ошибки нет (errorFlag === 0).
+		this.parseMessageBuffer = (data) => {
+			if (!data) return null;
+			const u32 = new Uint32Array(data.buffer, 0, 8); // errorFlag, errorCode, timeId, i, j, _pad0, _pad1, _pad2
+			const f32 = new Float32Array(data.buffer, 32);  // pi (4), pj (4)
+			if (u32[0] === 0) return null;
+			return {
+				errorFlag: u32[0],
+				errorCode: u32[1],
+				timeId: u32[2],
+				i: u32[3],
+				j: u32[4],
+				pi: [f32[0], f32[1], f32[2], f32[3]],
+				pj: [f32[4], f32[5], f32[6], f32[7]],
+			};
+		}
+
+		// Удобный хелпер: прочитать и сразу распарсить
+		this.readMessageBuffer = async () => {
+			const bytes = await this.readBufferBytes(this.gpuBuffers.gpuMessageBuffer, MESSAGE_BUFFER_SIZE);
+			return this.parseMessageBuffer(bytes);
+		}
+
 		this.createShaderCode = () => {
 			//for random function in WebGPU
 
@@ -125,7 +167,7 @@ class GPUThomsonEngine extends GPUEngine {
 									return *state;
 								}`
 					break;
-				default: console.error('Invalid RANDOM_POINTS = ' + RANDOM_POINTS);
+				default: console.error('Invalid RANDOM_POINTS = ' + this.config.RANDOM_POINTS);
 			}
 			let hyperbola_gpu;
 			const calculateHyperbola = (p) => {
@@ -215,14 +257,44 @@ class GPUThomsonEngine extends GPUEngine {
 						positionBlockLength : u32,
 					};
 
+					// Единая структура сообщения об ошибке.
+					// Выравнивание: 4*u32 (16) + 4*u32 (16) + 2*vec4<f32> (32) = 64 байта, кратно 16.
+					// Поля j / pj заполняются только когда релевантны (иначе sentinel).
+					struct Message {
+						errorFlag : atomic<u32>, // 0 = OK, >0 = ошибка уже зафиксирована
+						errorCode : u32,         // 0 = OK, 1 = hyperbola_gpu: Under construction, 2 = p invalid
+						timeId    : u32,         // params.timeId, при котором произошла ошибка
+						i         : u32,         // индекс текущей точки pi
+						j         : u32,         // индекс pj (0xFFFFFFFFu = не применимо)
+						_pad0     : u32,
+						_pad1     : u32,
+						_pad2     : u32,
+						pi        : vec4<f32>,   // текущая точка pi
+						pj        : vec4<f32>,   // точка pj (vec4(0) если не применимо)
+					};
+					fn is_finite(x: f32) -> bool {
+						let bits = bitcast<u32>(x);
+						// экспонента — биты 23..30. Если они не все единицы, число конечное.
+						return ((bits >> 23u) & 0xFFu) != 0xFFu;
+					}
+					fn vec4_is_finite(v: vec4<f32>) -> bool {
+						return is_finite(v.x) && is_finite(v.y) && is_finite(v.z) && is_finite(v.w);
+					}
+
 					@group(0) @binding(${bindingId++}) var<uniform> params : Params;
 					@group(0) @binding(${bindingId++}) var<storage, read_write> positions : array<vec4<f32>>;
 					@group(0) @binding(${bindingId++}) var<storage, read_write> velocities : array<vec4<f32>>;
+					@group(0) @binding(${bindingId++}) var<storage, read_write> messageBuffer : Message;
 
 					@compute @workgroup_size(64)
 					fn main(@builtin(global_invocation_id) global_id : vec3<u32>) {
 						let i = global_id.x;
 						if (i >= params.positionBlockLength) {
+							return;
+						}
+
+						// Если ошибка уже зафиксирована — мгновенный выход
+						if (atomicLoad(&messageBuffer.errorFlag) != 0u) {
 							return;
 						}
 
@@ -237,6 +309,11 @@ class GPUThomsonEngine extends GPUEngine {
 						for (var j : u32 = 0u; j < params.positionBlockLength; j = j + 1u) {
 							if (i == j) {
 								continue;
+							}
+
+							// Периодическая проверка стоп-флага, чтобы не гонять GPU впустую
+							if ((j & 63u) == 0u && atomicLoad(&messageBuffer.errorFlag) != 0u) {
+								return;
 							}
 
 							let jOffset = (params.timeId - 1u) * params.positionBlockLength + j;
@@ -260,15 +337,33 @@ class GPUThomsonEngine extends GPUEngine {
 						let updated = pi + v;
 						let mag = length(updated);
 
-						let destOffset = params.timeId * params.positionBlockLength + i;
-						positions[destOffset] = (updated / mag) * params.nextR;
+						// Проверяем p = (updated / mag) * params.nextR
+						let p = (updated / mag) * params.nextR;
+
+						if (!vec4_is_finite(p)) {
+							if (atomicAdd(&messageBuffer.errorFlag, 1u) == 0u) {
+								messageBuffer.errorCode = 2u;
+								messageBuffer.timeId = params.timeId;
+								messageBuffer.i = i;
+								messageBuffer.j = 0xFFFFFFFFu;
+								messageBuffer.pi = pi;
+								messageBuffer.pj = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+							}
+							// fallback: не двигаем точку, чтобы не отравить следующий шаг
+							positions[params.timeId * params.positionBlockLength + i] = pi;
+							return;
+						}
+
+						positions[params.timeId * params.positionBlockLength + i] = p;
 					}
 				`;
 		}
-		this.paramsBufferSize = 32; // 8 x 4 bytes (aligned)
 		this.createEntries = () => {
 			const itemSize = 4; // 4D: x, y, z, w. и размер цвета
 			const gpuBuffers = this.gpuBuffers;
+
+			// Буфер сообщений об ошибке (структура Message, см. шейдер)
+			this.createMessageBuffer();
 
 			// Буфер скоростей
 			const velocitiesArray = new Float32Array(this.config.pointsPerStep * itemSize);
@@ -320,6 +415,7 @@ class GPUThomsonEngine extends GPUEngine {
 				{ binding: bindingId++, resource: { buffer: gpuBuffers.gpuParamsBuffer } },
 				{ binding: bindingId++, resource: { buffer: gpuBuffers.gpuPositionsBuffer } },
 				{ binding: bindingId++, resource: { buffer: gpuBuffers.gpuVelocitiesBuffer } },
+				{ binding: bindingId++, resource: { buffer: gpuBuffers.gpuMessageBuffer } },
 			]
 			this.bindGroup = this.device.createBindGroup({ layout: this.pipeline.getBindGroupLayout(0), entries: entries });
 		}
@@ -376,6 +472,20 @@ class GPUThomsonEngine extends GPUEngine {
 				pass.dispatchWorkgroups(Math.ceil(this.config.pointsPerStep / 64));
 				pass.end();
 				this.device.queue.submit([encoder.finish()]);
+
+				// Проверяем, не зафиксирована ли ошибка на этом шаге.
+				// Если да — не запускаем следующие шаги (не гоняем GPU впустую).
+				const msg = await this.readMessageBuffer();
+				if (msg) {
+					const sMsg = `GPU ERROR code=${msg.errorCode} timeId=${msg.timeId} i=${msg.i} ` + `pi=[${msg.pi.join(', ')}]` +
+						(msg.j === 0xFFFFFFFF ? `` : ` j=${msg.j} ` + `pj=[${msg.pj.join(', ')}]`);
+					//this.log(sMsg);
+					this.setState(sMsg, true);
+					this.elStatus.innerText = "ERROR";
+					updateDisplay();
+					return;
+				}
+
 				updateDisplay();
 				radiusPrev = newRadius;
 				return;

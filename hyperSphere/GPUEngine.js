@@ -16,7 +16,8 @@
 const sGPUEngine = 'GPUEngine';
 class GPUEngine {
 	constructor() {
-		this.engineStatusElement = () => { return `
+		this.engineStatusElement = () => {
+			return `
 	<div class="engine-status">
 		<h3>ENGINE: ` + this.engineName() + `</h3>
 		<div>VIDEO CARD: <select id="gpuSelect"><option value="-1">Search for video cards...</option></select></div>
@@ -44,13 +45,17 @@ class GPUEngine {
 			}));
 			if (boError) this.log('<span  style="color: red;">' + message + '</span>');
 		}
-	 
+
 		let availableAdapters = [];
 		this.sError = "WebGPU ERROR: ";
-		this.socket;
-		this.pipeline;
-		this.bindGroup;
-		this.config;
+		this.socket = null;
+		this.pipeline = null;
+		this.bindGroup = null;
+		this.config = null;
+		this.positionArray = null;
+		this.gpuBuffers = null;
+		this.paramsBufferSize = undefined;
+		this.device = null;
 
 		this.elapsedTime = {
 			start: 0,
@@ -58,10 +63,11 @@ class GPUEngine {
 			end() {
 				const end = performance.now();
 				const time = (end - this.start) / 1000;
-				document.getElementById('timeResult').innerText = `${(time).toFixed(3)} sec.`;
+				const el = document.getElementById('timeResult');
+				if (el) el.innerText = `${(time).toFixed(3)} sec.`;
 			},
 		}
-		
+
 		async function getSafeAdapterName(adapter, index) {
 			if (!adapter) return `${index + 1}. Unknown device`;
 			let name = "WebGPU Adapter";
@@ -76,7 +82,6 @@ class GPUEngine {
 				if (!navigator.gpu) {
 					//for testing open this page on Google Chrome under Android
 					throw new Error('WebGPU is not supported');
-					return;
 				}
 				if (navigator.gpu.enumerateAdapters) availableAdapters = await navigator.gpu.enumerateAdapters();
 				if (availableAdapters.length === 0) {
@@ -110,9 +115,9 @@ class GPUEngine {
 			}
 			return true;
 		}
-		
+
 		let reconnectTimer = null; // Переменная для хранения таймера переподключения
-		
+
 		const connectToServer = async () => {
 			// Если таймер уже запущен, очищаем его, чтобы избежать дублирования циклов
 			if (reconnectTimer) {
@@ -127,7 +132,7 @@ class GPUEngine {
 				this.socket.onopen = null;
 				this.socket.onmessage = null;
 				if (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING) {
-					this.socket.close();
+					try { this.socket.close(); } catch (e) { /* ignore */ }
 				}
 				this.socket = null;
 			}
@@ -161,7 +166,7 @@ class GPUEngine {
 				if (event.code != 1006) {
 					const rfcLink = '<a href="https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1" target="_blank">7.4.1.  Defined Status Codes</a>';
 					const mozillaLink = '<a href="https://developer.mozilla.org/en-US/docs/Web/API/CloseEvent/code" target="_blank">CloseEvent: code property</a>';
-					helpURL = ` See RFC: ${ rfcLink }, mozilla: ${ mozillaLink }`
+					helpURL = ` See RFC: ${rfcLink}, mozilla: ${mozillaLink}`
 				}
 				const errorDetail = event.reason ? `Reason: ${event.reason}` : `Code: ${event.code}${helpURL}`;
 				this.setState(`Connection lost (${errorDetail}). Reconnecting in 5 seconds...`, true);
@@ -193,11 +198,11 @@ class GPUEngine {
 								this.elStatus.innerText = "CONFIG RECEIVED";
 								const clientText = event.origin || "Localhost";
 								this.elClient.innerText = clientText;
-							
+
 								const stateText = document.getElementById('stateText');
 								stateText.innerHTML = 'Main page ' + clientText;
 								stateText.style.color = "#00ffcc";
-							
+
 								this.log('Start compute. Source: ' + clientText);
 								break;
 							case "MAIN_DISCONNECTED":
@@ -213,8 +218,8 @@ class GPUEngine {
 									this.cleanupGpuResources();
 									this.setState(this.sError + e.message, true);
 								}
-							break;								
-							default: 
+								break;
+							default:
 								if (this.dataType) this.dataType(data);
 								else {
 									const error = 'socket message: Invalid data.type: ' + data.type;
@@ -224,22 +229,21 @@ class GPUEngine {
 					} else {
 						// Двоичные данные
 						this.elStatus.innerText = "Binary data received";
-						const view = new DataView(event.data);
 						const tag = new TextDecoder().decode(new Uint8Array(event.data, 0, 4));
 						const payload = new Float32Array(event.data, 4); // offset 4 байта
-						
+
 						switch (tag) {
-						  case "POSN":
-						    this.positionArray = payload;
-						    this.log(`Received positions: ${payload.length}`);
-						    break;
-						  case "RADS":
-						    this.rArray = payload;
-						    this.log(`Received radius array: ${payload.length}`);
-						    break;
-						  default:
-						    this.setState(`ERROR: unknown binary tag "${tag}"`, true);
-						    return;
+							case "POSN":
+								this.positionArray = payload;
+								this.log(`Received positions: ${payload.length}`);
+								break;
+							case "RADS":
+								this.rArray = payload;
+								this.log(`Received radius array: ${payload.length}`);
+								break;
+							default:
+								this.setState(`ERROR: unknown binary tag "${tag}"`, true);
+								return;
 						}
 					}
 				} catch (e) {
@@ -247,13 +251,16 @@ class GPUEngine {
 				}
 			};
 		}
-		
-		this.log = (m) => { document.getElementById('log').innerHTML += `<div>> ${m}</div>`; }
-		
+
+		this.log = (m) => {
+			const el = document.getElementById('log');
+			if (el) el.innerHTML += `<div>> ${m}</div>`;
+		}
+
 		this.start = async () => {
 			this.elStatus = document.getElementById('status');
 			this.elClient = document.getElementById('client');
-			
+
 			// Запуск первичного подключения при загрузке страницы GPU Engine
 			if (await findAdapters()) {
 				await connectToServer();
@@ -273,7 +280,9 @@ class GPUEngine {
 		}
 		// Удобная функция очистки всех используемых буферов/ресурсов
 		this.cleanupGpuResources = () => {
-			this.bindGroup = this.pipeline = null;
+			this.bindGroup = null;
+			this.pipeline = null;
+			this.gpuBuffers = null;
 
 			try {
 				if (this.device) {
@@ -286,6 +295,35 @@ class GPUEngine {
 			}
 			this.device = null; // Обязательно освобождаем ссылку!
 		}
+
+		// Проверка корректности входного массива перед writeBuffer.
+		// Возвращает true, если массив можно писать в positions.
+		this.validatePositionArray = () => {
+			const arr = this.positionArray;
+			if (!arr) {
+				this.log('WARNING: positionArray is empty (POSN not received yet).');
+				return false;
+			}
+			if (!(arr instanceof Float32Array)) {
+				this.log('WARNING: positionArray is not Float32Array.');
+				return false;
+			}
+			const expected = this.config.totalSteps * this.config.pointsPerStep * 4;
+			if (arr.length !== expected) {
+				this.log(`WARNING: positionArray length mismatch: got ${arr.length}, expected ${expected}.`);
+				return false;
+			}
+			let badCount = 0, firstBad = -1;
+			for (let k = 0; k < arr.length; k++) {
+				if (!Number.isFinite(arr[k])) { badCount++; if (firstBad < 0) firstBad = k; }
+			}
+			if (badCount > 0) {
+				this.log(`WARNING: positionArray has ${badCount} non-finite values (first at index ${firstBad}). ` +
+					`The shader guard will neutralize them.`);
+			}
+			return true;
+		}
+
 		this.runAuto = async () => {
 			this.elapsedTime.setStart();
 			//			start = performance.now();
@@ -304,27 +342,11 @@ class GPUEngine {
 			const validationError = await this.device.popErrorScope();
 			if (validationError) {
 				// Если буфер превысил лимит, мы попадем сюда. Прерываем выполнение!
-				recommendationThrow(validationError.message.replace(/\n/g, '<br>'));
+				const formatted = validationError.message.replace(/\n/g, '<br>');
+				throw new Error(formatted);
 			}
 			this.gpuStart();//currentStep);
 		};
-		const recommendationThrow = (recommendation) => {
-			const reqMb = (requiredPosBufSize / (1024 * 1024)).toFixed(1);
-			const maxMb = (currentDeviceLimit / (1024 * 1024)).toFixed(1);
-
-			// Вычисляем коэффициент превышения
-			//                const excessRatio = Math.ceil(requiredPosBufSize / currentDeviceLimit);
-
-			// Формируем рекомендацию
-			recommendation ||= `<br>Required buffer (${reqMb} MB) exceeds WebGPU Device limit (${maxMb} MB). `;
-			const maxTotalSteps = parseInt(currentDeviceLimit / (config.pointsPerStep * 16)), maxPointsPerStep = parseInt(currentDeviceLimit / (this.config.totalSteps * 16));
-			recommendation += `<br>To fix this, please decrease` +
-				`<br>'classSettings.settings.object.geometry.angles.length' to ${maxPointsPerStep}` +
-				`<br>or 'myThreeOptions.playerOptions.marks' to ${maxTotalSteps}.` +
-				`<br>See <a href="../../jsdoc/module-HypersphericalUniverse-HypersphericalUniverse.html" target="_blank" style="color: blue;">HypersphericalUniverse</a>`;
-
-			throw new Error(recommendation);
-		}
 		this.device;
 		this.initWebGPU = async function (idx) {
 			if (this.device) {
@@ -442,7 +464,7 @@ class GPUEngine {
 			const currentDeviceLimit = this.device.limits.maxBufferSize;
 
 			if (requiredPosBufSize > currentDeviceLimit) {
-				recommendationThrow();
+				throw new Error(`Required buffer (${(requiredPosBufSize / (1024 * 1024)).toFixed(1)} MB) exceeds WebGPU Device limit (${(currentDeviceLimit / (1024 * 1024)).toFixed(1)} MB). Please decrease 'classSettings.settings.object.geometry.angles.length' or 'myThreeOptions.playerOptions.marks'.`);
 			}
 
 			//Сейчас использую универсальный перехватчик во время исполнения
@@ -450,27 +472,48 @@ class GPUEngine {
 			this.device.pushErrorScope('validation');// временно отключено, чтобы проверить глобальный перехватчик
 
 			this.gpuBuffers = {};
-			
+
 			// Буфер позиций
 			this.gpuBuffers.gpuPositionsBuffer = this.device.createBuffer({
 				size: this.positionArray.byteLength,
 				usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
 			});
-			this.device.queue.writeBuffer(this.gpuBuffers.gpuPositionsBuffer, 0, this.positionArray);
-			
+			if (this.validatePositionArray()) {
+				this.device.queue.writeBuffer(this.gpuBuffers.gpuPositionsBuffer, 0, this.positionArray);
+			}
+
 			// Uniform-буфер для параметров
-			if(this.paramsBufferSize === undefined) console.error(sGPUEngine + '.initWebGPU: Invalid this.paramsBufferSize = ' + this.paramsBufferSize);
+			if (this.paramsBufferSize === undefined) console.error(sGPUEngine + '.initWebGPU: Invalid this.paramsBufferSize = ' + this.paramsBufferSize);
 			this.gpuBuffers.gpuParamsBuffer = this.device.createBuffer({
 				size: this.paramsBufferSize,
 				usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
 			});
-			
+
 			this.createEntries();
 			this.log("GPU Device Ready");
 		}
+
+		// Читает storage-буфер произвольного размера и возвращает сырые байты.
+		// Размер и разбор полей — на совести наследника (контракт шейдера).
+		this.readBufferBytes = async (gpuBuffer, size) => {
+			if (!gpuBuffer) return null;
+			const readBuffer = this.device.createBuffer({
+				size,
+				usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+			});
+			const encoder = this.device.createCommandEncoder();
+			encoder.copyBufferToBuffer(gpuBuffer, 0, readBuffer, 0, size);
+			this.device.queue.submit([encoder.finish()]);
+			await readBuffer.mapAsync(GPUMapMode.READ);
+			const data = new Uint8Array(readBuffer.getMappedRange().slice(0));
+			readBuffer.unmap();
+			readBuffer.destroy();
+			return data;
+		}
+
 		window.addEventListener('beforeunload', () => {
 			this.cleanupGpuResources();
-		});
+		}, { once: true });
 	}
 }
 export default GPUEngine;
