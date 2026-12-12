@@ -109,6 +109,10 @@ class WebGPUHUniverse extends WebGPUClient {
 					}
 					let index = i * colorItemSize;
 					const point = { x: posData[index++], y: posData[index++], z: posData[index++], w: posData[index++], };
+					if (Number.isNaN(point.x) || Number.isNaN(point.y) || Number.isNaN(point.z) || Number.isNaN(point.w)) {
+						console.error(sWebGPU + ': this.onmessageObject(...). Invalid point = ' + JSON.stringify(point));
+						return;
+					}
 					if (
 						(timeIdGroup === undefined) ||//Первая группа вершин
 						(timeIdGroup != timeId)//Новая группа вершин

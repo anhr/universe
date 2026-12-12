@@ -221,7 +221,6 @@ class Universe
 									},
 									set: (timeAngles, name, value) => {
 
-										console.warn('не знаю как сюда попасть. Поэтому verticesCount задаю перед сохданием этого прокси')
 										const timeAnglesId = parseInt(name);
 										if (!isNaN(timeAnglesId)) {
 //											verticesCount++;
