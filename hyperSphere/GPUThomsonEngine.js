@@ -262,7 +262,9 @@ class GPUThomsonEngine extends GPUEngine {
 					// Поля j / pj заполняются только когда релевантны (иначе sentinel).
 					struct Message {
 						errorFlag : atomic<u32>, // 0 = OK, >0 = ошибка уже зафиксирована
-						errorCode : u32,         // 0 = OK, 1 = hyperbola_gpu: Under construction, 2 = p invalid
+						errorCode : u32,         // 0 = OK,
+												 // 1 = hyperbola_gpu: Under construction,
+												 // 2 = p invalid
 						timeId    : u32,         // params.timeId, при котором произошла ошибка
 						i         : u32,         // индекс текущей точки pi
 						j         : u32,         // индекс pj (0xFFFFFFFFu = не применимо)
@@ -477,8 +479,17 @@ class GPUThomsonEngine extends GPUEngine {
 				// Если да — не запускаем следующие шаги (не гоняем GPU впустую).
 				const msg = await this.readMessageBuffer();
 				if (msg) {
-					const sMsg = `GPU ERROR code=${msg.errorCode} timeId=${msg.timeId} i=${msg.i} ` + `pi=[${msg.pi.join(', ')}]` +
+
+					//See 'struct Message' in the shader for details 
+					let sMessage;
+					switch(msg.errorCode) {
+						case 1: sMessage = 'hyperbola_gpu: Under construction'; break;
+						case 2: sMessage = 'p invalid'; break;
+						default: sMessage = 'unknown code';
+					}
+					const sMsg = `GPU ERROR: ${sMessage}. code=${msg.errorCode} timeId=${msg.timeId} i=${msg.i} ` + `pi=[${msg.pi.join(', ')}]` +
 						(msg.j === 0xFFFFFFFF ? `` : ` j=${msg.j} ` + `pj=[${msg.pj.join(', ')}]`);
+					console.error(sMsg);
 					//this.log(sMsg);
 					this.setState(sMsg, true);
 					this.elStatus.innerText = "ERROR";
