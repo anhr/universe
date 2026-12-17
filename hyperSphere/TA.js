@@ -171,6 +171,7 @@ let aTomsonAnalysisRes = [];
  */
 export async function timeAnalysis(fThomsonAnalysis, elStep, stepFormat, classSettings) {
 	const timeId = classSettings.settings.guiPoints.timeId, anglesLength = classSettings.settings.object.geometry.angles.length;
+	if (totalEnergyMin === undefined) totalEnergyMin = getTheoreticalMinEnergy4D(anglesLength);
 	aTomsonAnalysisRes[timeId] ||= {};
 	//Копируем результаты анализа в tomsonAnalysisRes
 	Object.assign(tomsonAnalysisRes, Object.keys(aTomsonAnalysisRes[timeId]).length === 0 ?
